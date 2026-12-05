@@ -1,18 +1,44 @@
+import os
 from datetime import datetime, timezone
-from pathlib import Path
-from flask import Flask, Response, redirect, request
+import requests
+from flask import Flask, redirect, request
 
 app = Flask(__name__)
 
 REDIRECT_URL = "https://example.com"
-LOG_FILE = Path("/tmp/ips.txt")
+GIST_ID = os.environ.get("GIST_ID")
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
+FILENAME = "ips.txt"
 
 
-@app.route("/view-logs")
-def view_logs():
-    if not LOG_FILE.exists():
-        return Response("No logs recorded yet.", mimetype="text/plain")
-    return Response(LOG_FILE.read_text(encoding="utf-8"), mimetype="text/plain")
+def append_to_gist(entry: str):
+    if not GIST_ID or not GITHUB_TOKEN:
+        print("Missing GIST_ID or GITHUB_TOKEN", flush=True)
+        return
+
+    url = f"https://api.github.com/gists/{GIST_ID}"
+    headers = {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github+json",
+    }
+
+    # 1. Read the current file content
+    res = requests.get(url, headers=headers, timeout=5)
+    if res.status_code != 200:
+        print(f"Failed to read gist: {res.status_code}", flush=True)
+        return
+
+    files = res.json().get("files", {})
+    existing_content = files.get(FILENAME, {}).get("content", "")
+
+    # 2. Append the new line to the end and save
+    updated_content = existing_content + entry
+    requests.patch(
+        url,
+        headers=headers,
+        json={"files": {FILENAME: {"content": updated_content}}},
+        timeout=5,
+    )
 
 
 @app.route("/", defaults={"path": ""})
@@ -32,10 +58,7 @@ def catch_all(path):
         f"| Path: /{path} | UA: {user_agent}\n"
     )
 
-    with LOG_FILE.open("a", encoding="utf-8") as f:
-        f.write(entry)
-
-    print(entry, end="", flush=True)
+    append_to_gist(entry)
     return redirect(REDIRECT_URL, code=302)
 
 
